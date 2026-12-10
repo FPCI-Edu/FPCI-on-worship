@@ -10,16 +10,18 @@ def get_available_model(api_key):
     list_url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
     with urllib.request.urlopen(list_url) as resp:
         data = json.loads(resp.read().decode("utf-8"))
+    excluded = ("tts", "image", "audio", "embedding", "aqa", "robotics")
     candidates = [
         m["name"] for m in data.get("models", [])
         if "generateContent" in m.get("supportedGenerationMethods", [])
+        and not any(x in m["name"].lower() for x in excluded)
     ]
     for m in candidates:
         if "flash" in m.lower():
             return m
     if candidates:
         return candidates[0]
-    raise RuntimeError("사용 가능한 Gemini 모델이 없습니다.")
+    raise RuntimeError("사용 가능한 Gemini 텍스트 모델이 없습니다.")
 
 def call_gemini(api_key, prompt):
     model_name = get_available_model(api_key)
