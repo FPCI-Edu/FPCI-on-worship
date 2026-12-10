@@ -2,8 +2,30 @@ import os
 import json
 import datetime
 import urllib.request
+import urllib.error
 import firebase_admin
 from firebase_admin import credentials, firestore
+
+def call_gemini(api_key, prompt):
+    models = ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-2.5-flash"]
+    payload = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json"}
+    }).encode("utf-8")
+
+    last_err = None
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            last_err = e
+            if e.code == 404:
+                continue
+            raise
+    raise last_err
 
 def main():
     # 1. 오늘 날짜 (한국 시간 기준)
@@ -11,9 +33,8 @@ def main():
     now = datetime.datetime.now(kst)
     today_str = now.strftime("%Y.%m.%d(월)")
 
-    # 2. Gemini API 호출 (무료 티어 모델)
+    # 2. Gemini API 호출 (무료 티어 모델 자동 선택)
     api_key = os.environ["GEMINI_API_KEY"]
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
 
     prompt = f"""
 오늘은 {now.strftime('%Y년 %m월 %d일')}입니다.
@@ -43,15 +64,7 @@ def main():
 2. 전체 어조는 온 가족(어린이부터 부모까지)이 함께 읽기 쉽고 따뜻한 어조로 작성하세요.
 """
 
-    payload = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json"}
-    }).encode("utf-8")
-
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req) as resp:
-        result = json.loads(resp.read().decode("utf-8"))
-
+    result = call_gemini(api_key, prompt)
     raw_text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
     worship_data = json.loads(raw_text)
 
