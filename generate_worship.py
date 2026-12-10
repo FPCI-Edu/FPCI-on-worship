@@ -1,12 +1,13 @@
 import os
 import json
+import time
 import datetime
 import urllib.request
 import urllib.error
 import firebase_admin
 from firebase_admin import credentials, firestore
 
-def get_available_model(api_key):
+def get_available_models(api_key):
     list_url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
     with urllib.request.urlopen(list_url) as resp:
         data = json.loads(resp.read().decode("utf-8"))
@@ -16,25 +17,32 @@ def get_available_model(api_key):
         if "generateContent" in m.get("supportedGenerationMethods", [])
         and not any(x in m["name"].lower() for x in excluded)
     ]
-    for m in candidates:
-        if "flash" in m.lower():
-            return m
-    if candidates:
-        return candidates[0]
-    raise RuntimeError("사용 가능한 Gemini 텍스트 모델이 없습니다.")
+    # flash 모델 우선 정렬
+    candidates.sort(key=lambda x: (0 if "flash" in x.lower() else 1, x))
+    return candidates
 
 def call_gemini(api_key, prompt):
-    model_name = get_available_model(api_key)
-    print("선택된 모델:", model_name)
-    url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={api_key}"
+    models = get_available_models(api_key)
     payload = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json"}
     }).encode("utf-8")
 
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    last_err = None
+    for model_name in models:
+        print("시도 중인 모델:", model_name)
+        url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={api_key}"
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req) as resp:
+                print("성공한 모델:", model_name)
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            print(f"모델 {model_name} 실패 (HTTP {e.code}), 다음 모델로 전환합니다.")
+            last_err = e
+            time.sleep(2)
+            continue
+    raise last_err
 
 def main():
     kst = datetime.timezone(datetime.timedelta(hours=9))
