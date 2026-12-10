@@ -6,34 +6,39 @@ import urllib.error
 import firebase_admin
 from firebase_admin import credentials, firestore
 
+def get_available_model(api_key):
+    list_url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+    with urllib.request.urlopen(list_url) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    candidates = [
+        m["name"] for m in data.get("models", [])
+        if "generateContent" in m.get("supportedGenerationMethods", [])
+    ]
+    for m in candidates:
+        if "flash" in m.lower():
+            return m
+    if candidates:
+        return candidates[0]
+    raise RuntimeError("사용 가능한 Gemini 모델이 없습니다.")
+
 def call_gemini(api_key, prompt):
-    models = ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-2.5-flash"]
+    model_name = get_available_model(api_key)
+    print("선택된 모델:", model_name)
+    url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={api_key}"
     payload = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json"}
     }).encode("utf-8")
 
-    last_err = None
-    for model in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            last_err = e
-            if e.code == 404:
-                continue
-            raise
-    raise last_err
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as resp:
+        return json.loads(resp.read().decode("utf-8"))
 
 def main():
-    # 1. 오늘 날짜 (한국 시간 기준)
     kst = datetime.timezone(datetime.timedelta(hours=9))
     now = datetime.datetime.now(kst)
     today_str = now.strftime("%Y.%m.%d(월)")
 
-    # 2. Gemini API 호출 (무료 티어 모델 자동 선택)
     api_key = os.environ["GEMINI_API_KEY"]
 
     prompt = f"""
@@ -68,7 +73,6 @@ def main():
     raw_text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
     worship_data = json.loads(raw_text)
 
-    # 3. Firebase Firestore에 저장
     sa_info = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"])
     cred = credentials.Certificate(sa_info)
     firebase_admin.initialize_app(cred)
